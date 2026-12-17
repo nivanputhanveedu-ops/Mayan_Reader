@@ -4,6 +4,10 @@ import android.app.Activity
 import android.os.Bundle
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.BitmapFactory
+import android.media.MediaPlayer
+import androidx.core.content.FileProvider
+import java.io.File
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
@@ -23,6 +27,8 @@ class MainActivity : Activity() {
         Theme("AMOLED Black & Gold", Color.BLACK, 0xFF202020.toInt(), 0xFFE7C46D.toInt(), Color.WHITE)
     )
     private val messages = mutableListOf<ChatMessage>()
+    private val media = mutableMapOf<String, File>()
+    private var player: MediaPlayer? = null
     private lateinit var root: LinearLayout
     private lateinit var list: LinearLayout
     private lateinit var status: TextView
@@ -134,8 +140,14 @@ class MainActivity : Activity() {
                 }
             } ?: "chat"
             val imported = contentResolver.openInputStream(uri)?.use { input ->
-                if (filename.endsWith(".zip", true)) ChatImporter.readZip(input)
+                if (filename.endsWith(".zip", true)) {
+                    val result = MediaImporter.read(this, input)
+                    media.clear()
+                    media.putAll(result.files)
+                    result.chatName to result.messages
+                }
                 else {
+                    media.clear()
                     val bytes = input.readBytes()
                     require(bytes.size <= 16 * 1024 * 1024) { "TXT exceeds 16 MB safety limit" }
                     filename to ChatImporter.parse(bytes.toString(Charsets.UTF_8))
@@ -169,7 +181,35 @@ class MainActivity : Activity() {
                 textSize = 12f
                 setTextColor(t.accent)
             })
-            bubble.addView(TextView(this).apply {
+            val filename = msg.body.substringBefore(" (file attached)").trim()
+            val file = media[filename.lowercase()]
+            if (file != null) {
+                when (file.extension.lowercase()) {
+                    "jpg", "jpeg", "png", "webp" -> {
+                        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(file.path, options)
+                        val scale = (maxOf(options.outWidth, options.outHeight) / 900).coerceAtLeast(1)
+                        val bitmap = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = scale })
+                        bubble.addView(ImageView(this).apply {
+                            setImageBitmap(bitmap)
+                            adjustViewBounds = true
+                            setOnClickListener { openMedia(file, "image/*") }
+                        })
+                    }
+                    "opus", "ogg", "mp3", "m4a" -> bubble.addView(Button(this).apply {
+                        text = "▶ Voice message"
+                        setOnClickListener { animateIcon(this); playAudio(file, this) }
+                    })
+                    "mp4", "3gp" -> bubble.addView(Button(this).apply {
+                        text = "▶ Play video"
+                        setOnClickListener { animateIcon(this); openMedia(file, "video/*") }
+                    })
+                    "pdf" -> bubble.addView(Button(this).apply {
+                        text = "📄 Open PDF"
+                        setOnClickListener { animateIcon(this); openMedia(file, "application/pdf") }
+                    })
+                }
+            } else bubble.addView(TextView(this).apply {
                 text = msg.body
                 textSize = 16f
                 setTextColor(t.ink)
@@ -179,4 +219,36 @@ class MainActivity : Activity() {
             })
         }
     }
+    private fun playAudio(file: File, button: Button) {
+        try {
+            player?.release()
+            player = MediaPlayer().apply {
+                setDataSource(file.absolutePath)
+                prepare()
+                setOnCompletionListener { button.text = "▶ Voice message" }
+                start()
+            }
+            button.text = "⏸ Playing..."
+        } catch (e: Exception) {
+            Toast.makeText(this, "Cannot play audio", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openMedia(file: File, mime: String) {
+        try {
+            val uri = FileProvider.getUriForFile(this, packageName + ".files", file)
+            startActivity(Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mime)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            })
+        } catch (e: Exception) {
+            Toast.makeText(this, "No compatible viewer", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onDestroy() {
+        player?.release()
+        super.onDestroy()
+    }
+
 }
