@@ -6,7 +6,7 @@ import java.util.zip.ZipInputStream
 data class ChatMessage(val date: String, val sender: String, val body: String)
 
 object ChatImporter {
-    private val linePattern = Regex("""^\\[?(\\d{1,2}[/.\\-]\\d{1,2}[/.\\-]\\d{2,4}),?\\s+(\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s?[APap][Mm])?)\\]?\\s*(?:-|–)?\\s*([^:]+):\\s*(.*)$""")
+    private val linePattern = Regex("""^\[?(\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}),?\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s?[APap][Mm])?)\]?\s*(?:-|–)?\s*([^:]+):\s*(.*)$""")
     fun parse(text: String): List<ChatMessage> {
         val messages = mutableListOf<ChatMessage>()
         text.lineSequence().forEach { line ->
@@ -15,7 +15,7 @@ object ChatImporter {
                 messages.add(ChatMessage(match.groupValues[1] + " " + match.groupValues[2], match.groupValues[3].trim(), match.groupValues[4]))
             } else if (messages.isNotEmpty()) {
                 val last = messages.removeAt(messages.lastIndex)
-                messages.add(last.copy(body = last.body + "\\n" + line))
+                messages.add(last.copy(body = last.body + "\n" + line))
             }
         }
         return messages
