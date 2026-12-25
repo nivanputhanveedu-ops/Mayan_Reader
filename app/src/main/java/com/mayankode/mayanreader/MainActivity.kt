@@ -44,6 +44,7 @@ class MainActivity : Activity() {
     private lateinit var scroll: ScrollView
     private lateinit var results: LinearLayout
     private val messageViews = mutableMapOf<Int, View>()
+    private var visibleStart = 0
     private lateinit var status: TextView
     private lateinit var search: EditText
     private lateinit var title: TextView
@@ -193,24 +194,28 @@ class MainActivity : Activity() {
                 text = "🔎 ${matches.size} matches · tap a result to jump"
                 setTextColor(t.accent)
             })
-            matches.take(8).forEach { (index, msg) ->
+            matches.take(50).forEach { (index, msg) ->
                 results.addView(TextView(this).apply {
                     text = "↪ ${msg.sender}: ${msg.body.take(90)}"
                     setTextColor(t.ink)
                     setPadding(10, 8, 10, 8)
                     setOnClickListener {
+                        if (!messageViews.containsKey(index)) {
+                            visibleStart = (index - 20).coerceAtLeast(0)
+                            render()
+                        }
                         val target = messageViews[index]
                         if (target != null) {
                             scroll.post { scroll.smoothScrollTo(0, target.top) }
                             target.animate().alpha(0.35f).setDuration(180).withEndAction {
                                 target.animate().alpha(1f).setDuration(400).start()
                             }.start()
-                        } else Toast.makeText(this@MainActivity, "Result is outside the first 1500 messages", Toast.LENGTH_SHORT).show()
+                        }
                     }
                 })
             }
         }
-        messages.withIndex().take(1500).forEach { (index, msg) ->
+        messages.withIndex().drop(visibleStart).take(500).forEach { (index, msg) ->
             val bubble = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(18, 12, 18, 12)
@@ -259,6 +264,18 @@ class MainActivity : Activity() {
             list.addView(bubble, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = 12
             })
+        }
+        if (messages.size > visibleStart + 500) {
+            list.addView(Button(this).apply {
+                text = "Next 500 messages →"
+                setOnClickListener { visibleStart += 500; render(); scroll.scrollTo(0, 0) }
+            })
+        }
+        if (visibleStart > 0) {
+            list.addView(Button(this).apply {
+                text = "← Previous 500 messages"
+                setOnClickListener { visibleStart = (visibleStart - 500).coerceAtLeast(0); render(); scroll.scrollTo(0, 0) }
+            }, 0)
         }
     }
     private fun readDocument(name: String, bytes: ByteArray): String {
