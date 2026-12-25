@@ -5,6 +5,12 @@ import android.os.Bundle
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.BitmapFactory
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
+import android.text.Html
+import org.json.JSONObject
+import org.json.JSONArray
+import java.util.zip.ZipInputStream
 import android.media.MediaPlayer
 import androidx.core.content.FileProvider
 import java.io.File
@@ -24,13 +30,20 @@ class MainActivity : Activity() {
         Theme("Midnight Blue", 0xFF101B32.toInt(), 0xFF213354.toInt(), 0xFF6FA9FF.toInt(), Color.WHITE),
         Theme("Royal Purple", 0xFF1C1530.toInt(), 0xFF322447.toInt(), 0xFFC7A0FF.toInt(), Color.WHITE),
         Theme("Emerald Dark", 0xFF0E2722.toInt(), 0xFF1A3D34.toInt(), 0xFF75D9AC.toInt(), Color.WHITE),
-        Theme("AMOLED Black & Gold", Color.BLACK, 0xFF202020.toInt(), 0xFFE7C46D.toInt(), Color.WHITE)
+        Theme("AMOLED Black & Gold", Color.BLACK, 0xFF202020.toInt(), 0xFFE7C46D.toInt(), Color.WHITE),
+        Theme("Ocean Teal", 0xFF102C36.toInt(), 0xFF214653.toInt(), 0xFF6CE0D1.toInt(), Color.WHITE),
+        Theme("Sunset Orange", 0xFFFFE9DC.toInt(), Color.WHITE, 0xFFB94E25.toInt(), 0xFF42251A.toInt()),
+        Theme("Rose Pink", 0xFFFFE8F1.toInt(), Color.WHITE, 0xFFB72F6E.toInt(), 0xFF482039.toInt()),
+        Theme("Paper Sepia", 0xFFF4E9D2.toInt(), 0xFFFFF8E9.toInt(), 0xFF846139.toInt(), 0xFF382D21.toInt())
     )
     private val messages = mutableListOf<ChatMessage>()
     private val media = mutableMapOf<String, File>()
     private var player: MediaPlayer? = null
     private lateinit var root: LinearLayout
     private lateinit var list: LinearLayout
+    private lateinit var scroll: ScrollView
+    private lateinit var results: LinearLayout
+    private val messageViews = mutableMapOf<Int, View>()
     private lateinit var status: TextView
     private lateinit var search: EditText
     private lateinit var title: TextView
@@ -41,7 +54,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        themeIndex = getSharedPreferences("mayan", MODE_PRIVATE).getInt("theme", 0).coerceIn(0, 5)
+        themeIndex = getSharedPreferences("mayan", MODE_PRIVATE).getInt("theme", 0).coerceIn(0, 9)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(18, 24, 18, 12)
@@ -69,13 +82,13 @@ class MainActivity : Activity() {
         }
         root.addView(themeButton)
         open = Button(this).apply {
-            text = "📂  Open WhatsApp TXT / ZIP"
+            text = "📂  Open ZIP / TXT / JSON / HTML / PDF / DOCX"
             setOnClickListener {
                 animateIcon(this)
                 startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "*/*"
-                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/plain", "application/zip", "application/x-zip-compressed", "application/octet-stream"))
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("text/plain", "application/zip", "application/x-zip-compressed", "application/octet-stream", "application/pdf", "text/html", "application/json", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"))
                 }, pickerCode)
             }
         }
@@ -84,7 +97,9 @@ class MainActivity : Activity() {
         root.addView(status)
         search = EditText(this).apply { hint = "🔎  Search messages"; setSingleLine(true) }
         root.addView(search)
-        val scroll = ScrollView(this)
+        results = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(results)
+        scroll = ScrollView(this)
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(4, 8, 4, 8) }
         scroll.addView(list)
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -121,6 +136,7 @@ class MainActivity : Activity() {
         search.setTextColor(t.ink)
         search.setHintTextColor(t.accent)
         search.backgroundTintList = android.content.res.ColorStateList.valueOf(t.accent)
+        results.setBackgroundColor(t.card)
         themeButton.setTextColor(t.ink)
         themeButton.backgroundTintList = android.content.res.ColorStateList.valueOf(t.card)
         open.setTextColor(t.ink)
@@ -149,8 +165,10 @@ class MainActivity : Activity() {
                 else {
                     media.clear()
                     val bytes = input.readBytes()
-                    require(bytes.size <= 16 * 1024 * 1024) { "TXT exceeds 16 MB safety limit" }
-                    filename to ChatImporter.parse(bytes.toString(Charsets.UTF_8))
+                    require(bytes.size <= 32 * 1024 * 1024) { "File exceeds 32 MB safety limit" }
+                    val content = readDocument(filename, bytes)
+                    val parsed = if (filename.endsWith(".txt", true)) ChatImporter.parse(content) else emptyList()
+                    filename to (if (parsed.isNotEmpty()) parsed else content.lineSequence().filter { it.isNotBlank() }.take(4000).mapIndexed { index, line -> ChatMessage("Line ${index + 1}", "Document", line) }.toList())
                 }
             } ?: throw IllegalArgumentException("Cannot open file")
             messages.clear()
@@ -167,9 +185,32 @@ class MainActivity : Activity() {
         list.removeAllViews()
         val t = themes[themeIndex]
         val query = search.text.toString().trim()
-        messages.asSequence().filter {
-            query.isEmpty() || it.sender.contains(query, true) || it.body.contains(query, true)
-        }.take(1500).forEach { msg ->
+        results.removeAllViews()
+        messageViews.clear()
+        if (query.isNotEmpty()) {
+            val matches = messages.withIndex().filter { it.value.sender.contains(query, true) || it.value.body.contains(query, true) }
+            results.addView(TextView(this).apply {
+                text = "🔎 ${matches.size} matches · tap a result to jump"
+                setTextColor(t.accent)
+            })
+            matches.take(8).forEach { (index, msg) ->
+                results.addView(TextView(this).apply {
+                    text = "↪ ${msg.sender}: ${msg.body.take(90)}"
+                    setTextColor(t.ink)
+                    setPadding(10, 8, 10, 8)
+                    setOnClickListener {
+                        val target = messageViews[index]
+                        if (target != null) {
+                            scroll.post { scroll.smoothScrollTo(0, target.top) }
+                            target.animate().alpha(0.35f).setDuration(180).withEndAction {
+                                target.animate().alpha(1f).setDuration(400).start()
+                            }.start()
+                        } else Toast.makeText(this@MainActivity, "Result is outside the first 1500 messages", Toast.LENGTH_SHORT).show()
+                    }
+                })
+            }
+        }
+        messages.withIndex().take(1500).forEach { (index, msg) ->
             val bubble = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(18, 12, 18, 12)
@@ -214,11 +255,54 @@ class MainActivity : Activity() {
                 textSize = 16f
                 setTextColor(t.ink)
             })
+            messageViews[index] = bubble
             list.addView(bubble, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = 12
             })
         }
     }
+    private fun readDocument(name: String, bytes: ByteArray): String {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return when (ext) {
+            "html", "htm" -> Html.fromHtml(bytes.toString(Charsets.UTF_8), Html.FROM_HTML_MODE_LEGACY).toString()
+            "json" -> {
+                val raw = bytes.toString(Charsets.UTF_8)
+                try { JSONObject(raw).toString(2) } catch (_: Exception) {
+                    try { JSONArray(raw).toString(2) } catch (_: Exception) { raw }
+                }
+            }
+            "pdf" -> {
+                val temp = File(cacheDir, "reader_document.pdf")
+                temp.writeBytes(bytes)
+                val fd = ParcelFileDescriptor.open(temp, ParcelFileDescriptor.MODE_READ_ONLY)
+                PdfRenderer(fd).use { pdf ->
+                    buildString {
+                        append("PDF document: ${pdf.pageCount} pages. Page previews are available in a PDF viewer.\n")
+                        append("This version cannot search text inside PDF pages.")
+                    }
+                }
+            }
+            "docx" -> {
+                var document = ""
+                ZipInputStream(bytes.inputStream()).use { zip ->
+                    while (true) {
+                        val entry = zip.nextEntry ?: break
+                        if (entry.name == "word/document.xml") {
+                            val xml = zip.readBytes().toString(Charsets.UTF_8)
+                            document = xml.replace(Regex("</w:p>"), "\n")
+                                .replace(Regex("<[^>]*>"), "")
+                                .replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+                            break
+                        }
+                        zip.closeEntry()
+                    }
+                }
+                document.ifBlank { "No readable DOCX text found" }
+            }
+            else -> bytes.toString(Charsets.UTF_8)
+        }
+    }
+
     private fun playAudio(file: File, button: Button) {
         try {
             player?.release()
