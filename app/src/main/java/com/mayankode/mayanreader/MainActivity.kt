@@ -21,6 +21,8 @@ import android.view.ViewGroup
 import android.widget.*
 import android.text.Editable
 import android.text.TextWatcher
+import android.content.Context
+import android.view.inputmethod.InputMethodManager
 
 class MainActivity : Activity() {
     private data class Theme(val name: String, val bg: Int, val card: Int, val accent: Int, val ink: Int)
@@ -107,7 +109,7 @@ class MainActivity : Activity() {
         setContentView(root)
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { render() }
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { results.visibility = View.VISIBLE; render() }
             override fun afterTextChanged(s: Editable?) {}
         })
         applyTheme(false)
@@ -187,6 +189,7 @@ class MainActivity : Activity() {
         val t = themes[themeIndex]
         val query = search.text.toString().trim()
         results.removeAllViews()
+        if (query.isEmpty()) results.visibility = View.VISIBLE
         messageViews.clear()
         if (query.isNotEmpty()) {
             val matches = messages.withIndex().filter { it.value.sender.contains(query, true) || it.value.body.contains(query, true) }
@@ -194,23 +197,13 @@ class MainActivity : Activity() {
                 text = "🔎 ${matches.size} matches · tap a result to jump"
                 setTextColor(t.accent)
             })
-            matches.take(50).forEach { (index, msg) ->
+            matches.take(30).forEach { (index, msg) ->
                 results.addView(TextView(this).apply {
                     text = "↪ ${msg.sender}: ${msg.body.take(90)}"
                     setTextColor(t.ink)
                     setPadding(10, 8, 10, 8)
                     setOnClickListener {
-                        if (!messageViews.containsKey(index)) {
-                            visibleStart = (index - 20).coerceAtLeast(0)
-                            render()
-                        }
-                        val target = messageViews[index]
-                        if (target != null) {
-                            scroll.post { scroll.smoothScrollTo(0, target.top) }
-                            target.animate().alpha(0.35f).setDuration(180).withEndAction {
-                                target.animate().alpha(1f).setDuration(400).start()
-                            }.start()
-                        }
+                        jumpToMessage(index)
                     }
                 })
             }
@@ -278,6 +271,28 @@ class MainActivity : Activity() {
             }, 0)
         }
     }
+    private fun jumpToMessage(index: Int) {
+        if (index !in messages.indices) return
+        visibleStart = (index - 5).coerceAtLeast(0)
+        // Collapse results so the destination chat is actually visible.
+        results.visibility = View.GONE
+        search.clearFocus()
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
+            .hideSoftInputFromWindow(search.windowToken, 0)
+        render()
+        scroll.post {
+            val target = messageViews[index] ?: return@post
+            // Coordinates must be resolved after the new page is laid out.
+            val rect = android.graphics.Rect()
+            target.getDrawingRect(rect)
+            list.offsetDescendantRectToMyCoords(target, rect)
+            scroll.scrollTo(0, rect.top.coerceAtLeast(0))
+            target.animate().alpha(0.3f).setDuration(180).withEndAction {
+                target.animate().alpha(1f).setDuration(450).start()
+            }.start()
+        }
+    }
+
     private fun readDocument(name: String, bytes: ByteArray): String {
         val ext = name.substringAfterLast('.', "").lowercase()
         return when (ext) {
