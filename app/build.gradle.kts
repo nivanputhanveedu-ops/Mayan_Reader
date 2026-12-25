@@ -11,8 +11,8 @@ android {
         applicationId = "com.mayankode.mayanreader.installfix"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.4.1-installfix"
+        versionCode = 6
+        versionName = "0.4.2-searchfix"
     }
 
     compileOptions {
